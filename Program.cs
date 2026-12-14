@@ -1,7 +1,7 @@
 // XboxBatteryTray
 // Icono en la bandeja de Windows con la batería del mando Xbox (Bluetooth LE).
 // - Se inicia solo con Windows (se puede desactivar desde el menú del icono).
-// - Gris con "–" cuando el mando está apagado; al encenderlo avisa con la batería.
+// - Gris con "–" cuando el mando está apagado; al encenderlo muestra el nivel (sin notificaciones).
 // - Avisa cuando la batería baja del 15 %.
 //
 // Lee la característica estándar Battery Level (0x2A19) del servicio Battery (0x180F).
@@ -210,7 +210,7 @@ sealed class TrayContext : ApplicationContext
 
     PadStatus? _status;
     int? _level;
-    bool _announced, _lowWarned;
+    bool _lowWarned;
     IntPtr _hIcon;
 
     public TrayContext()
@@ -231,10 +231,10 @@ sealed class TrayContext : ApplicationContext
 
         _tray = new NotifyIcon { ContextMenuStrip = menu, Visible = true, Text = "Mando Xbox: buscando..." };
         SetIcon(null, false);
+        // Clic izquierdo: vuelve a leer la batería (sin notificación; el número se ve en el icono)
         _tray.MouseClick += (_, e) =>
         {
-            if (e.Button == MouseButtons.Left)
-                _tray.ShowBalloonTip(3000, "Mando Xbox", StatusText(), ToolTipIcon.None);
+            if (e.Button == MouseButtons.Left) _ = _mon.CheckAsync();
         };
 
         InitAutostart();
@@ -251,22 +251,13 @@ sealed class TrayContext : ApplicationContext
 
     void Apply(PadStatus s, int? level)
     {
-        bool wasOn = _status == PadStatus.On;
         _status = s;
         _level = s == PadStatus.On ? level : null;
 
-        if (s != PadStatus.On)
+        // Sin avisos al conectar/desconectar: el nivel se ve en el icono.
+        // Solo se avisa una vez cuando la batería baja del 15 %.
+        if (s == PadStatus.On && _level is int lv)
         {
-            _announced = false;
-            if (wasOn) _tray.ShowBalloonTip(3000, "Mando Xbox", "Mando desconectado", ToolTipIcon.None);
-        }
-        else if (_level is int lv)
-        {
-            if (!_announced)
-            {
-                _announced = true;
-                _tray.ShowBalloonTip(4000, "Mando Xbox conectado", $"Batería: {lv} %", ToolTipIcon.Info);
-            }
             if (lv <= LowLevel && !_lowWarned)
             {
                 _lowWarned = true;

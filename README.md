@@ -11,10 +11,10 @@ Pequeña app para la bandeja del sistema de Windows que muestra la **batería de
   - naranja entre el 16 % y el 40 %
   - rojo en el 15 % o menos
   - gris con "–" si el mando está apagado
-- Cuando enciendes el mando, **detecta la conexión** y avisa con la batería que le queda.
-- Avisa cuando la batería baja del **15 %**.
+- Cuando enciendes el mando, **detecta la conexión** y el icono pasa a mostrar la batería, sin notificaciones.
+- Solo avisa una vez si la batería baja del **15 %**.
 - **Se inicia sola con Windows** y apenas consume recursos.
-- Clic izquierdo: muestra la batería. Clic derecho: *Actualizar ahora*, *Iniciar con Windows* y *Salir*.
+- Pasa el ratón por encima para ver el nivel en texto. Clic izquierdo: vuelve a leer la batería. Clic derecho: *Actualizar ahora*, *Iniciar con Windows* y *Salir*.
 
 ## Instalación
 
