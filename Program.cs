@@ -444,7 +444,7 @@ sealed class TrayContext : ApplicationContext
     {
         var root = new ToolStripMenuItem("Luz del mando (solo con adaptador)") { Enabled = false };
         int? saved = SavedLed();
-        foreach (var (name, level) in new[] { ("Apagada", 0), ("Muy baja", 2), ("Baja", 8), ("Normal", 20), ("Máxima", GipLed.MaxLevel) })
+        foreach (var (name, level) in new[] { ("Apagada", 0), ("Muy baja", 6), ("Baja", 12), ("Normal", 20), ("Alta", 30), ("Máxima", GipLed.MaxLevel) })
         {
             var item = new ToolStripMenuItem(name) { Checked = saved == level };
             item.Click += (_, _) =>
