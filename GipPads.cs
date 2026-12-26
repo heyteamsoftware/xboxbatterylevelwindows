@@ -1,45 +1,46 @@
-// Luz del botón Xbox en mandos conectados por el adaptador inalámbrico oficial.
+// Luz del botón Xbox de los mandos conectados por el adaptador inalámbrico oficial.
 //
-// Windows no ofrece una API pública para esto: se envía la orden de LED del protocolo
+// Windows no ofrece una API pública para esto: se envían las órdenes del protocolo
 // propio de los mandos de Xbox One/Series (GIP) por el dispositivo \\.\XboxGIP.
 // Formato del mensaje contrastado con xbledctl (MIT): https://github.com/Leclowndu93150/xbledctl
+// Por aquí no se puede apagar el mando: Windows rechaza la orden de energía (0x05).
 // No hacen falta permisos de administrador y el mando vuelve a su brillo normal al reiniciarse.
 
 using System.Runtime.InteropServices;
 using Microsoft.Win32.SafeHandles;
 
-static class GipLed
+static class GipPads
 {
-    public const int MaxLevel = 47;
-
     const string DevicePath = @"\\.\XboxGIP";
     const uint IoctlReenumerate = 0x40001CD0; // pide que se vuelvan a anunciar los mandos conectados
     const int HeaderSize = 20;                // id (8), orden (1), opciones (1), secuencia (1), 0 (1), longitud (4), 0 (4)
     const byte CmdAnnounce = 0x02, CmdLed = 0x0A;
     const byte OptInternal = 0x20; // orden de sistema del protocolo; sin esto se ignora
-    const byte LedOff = 0, LedOn = 1;
 
     static readonly object Gate = new();
     static byte _sequence; // de 1 a 255: el mando descarta los mensajes con 0
 
-    /// Pone el brillo (0 = apagada, 47 = máximo) en todos los mandos GIP. Devuelve a cuántos se ha enviado.
-    public static int SetAll(int level)
+    /// Pone la luz de cada mando según su PID (null = no tocarla). Devuelve a cuántos se ha enviado.
+    public static int SetLed(Func<int, LedState?> stateFor) => SendAll(pid =>
+        stateFor(pid) is { } led ? (CmdLed, new byte[] { 0, (byte)led.Mode, (byte)Math.Clamp(led.Level, 0, LedState.Max) }) : null);
+
+    static int SendAll(Func<int, (byte Command, byte[] Data)?> messageFor)
     {
         lock (Gate)
         {
-            level = Math.Clamp(level, 0, MaxLevel);
             using var h = Open();
             if (h.IsInvalid) return 0;
             int sent = 0;
-            foreach (ulong id in FindDevices(h))
-                if (Send(h, id, (byte)level)) sent++;
+            foreach (var (id, pid) in FindDevices(h))
+                if (messageFor(pid) is { } m && Send(h, id, m.Command, m.Data)) sent++;
             return sent;
         }
     }
 
-    static HashSet<ulong> FindDevices(SafeFileHandle h)
+    /// Mandos conectados: identificador GIP y PID. Se ignoran otros accesorios, como los auriculares.
+    static Dictionary<ulong, int> FindDevices(SafeFileHandle h)
     {
-        var ids = new HashSet<ulong>();
+        var ids = new Dictionary<ulong, int>();
         const int size = 4096;
         IntPtr buf = Marshal.AllocHGlobal(size);
         IntPtr ov = Marshal.AllocHGlobal(Marshal.SizeOf<NativeOverlapped>());
@@ -55,8 +56,11 @@ static class GipLed
             {
                 ClearOverlapped(ov);
                 if (!Finish(h, ov, ReadFile(h, buf, size, out n, ov), ref n, 400)) break;
-                if (n >= HeaderSize && Marshal.ReadByte(buf, 8) == CmdAnnounce)
-                    ids.Add((ulong)Marshal.ReadInt64(buf));
+                // Datos del anuncio: dirección (8), fabricante (2), producto (2)...
+                if (n < HeaderSize + 12 || Marshal.ReadByte(buf, 8) != CmdAnnounce) continue;
+                int vid = (ushort)Marshal.ReadInt16(buf, HeaderSize + 8), pid = (ushort)Marshal.ReadInt16(buf, HeaderSize + 10);
+                if (vid == PadModel.MicrosoftVendorId && PadModel.Identify(pid).Link == PadLink.Adapter)
+                    ids[(ulong)Marshal.ReadInt64(buf)] = pid;
             }
         }
         finally
@@ -67,18 +71,17 @@ static class GipLed
         return ids;
     }
 
-    static bool Send(SafeFileHandle h, ulong id, byte level)
+    static bool Send(SafeFileHandle h, ulong id, byte command, byte[] data)
     {
         _sequence = (byte)(_sequence % 255 + 1);
 
-        var msg = new byte[HeaderSize + 3];
+        var msg = new byte[HeaderSize + data.Length];
         BitConverter.GetBytes(id).CopyTo(msg, 0);
-        msg[8] = CmdLed;
+        msg[8] = command;
         msg[9] = OptInternal;
         msg[10] = _sequence;
-        msg[12] = 3; // longitud de los datos
-        msg[HeaderSize + 1] = level == 0 ? LedOff : LedOn;
-        msg[HeaderSize + 2] = level;
+        msg[12] = (byte)data.Length;
+        data.CopyTo(msg, HeaderSize);
 
         IntPtr buf = Marshal.AllocHGlobal(msg.Length);
         IntPtr ov = Marshal.AllocHGlobal(Marshal.SizeOf<NativeOverlapped>());

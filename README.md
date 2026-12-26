@@ -6,8 +6,6 @@ Small Windows system tray app that shows the **battery level of your Xbox contro
 
 ![Windows](https://img.shields.io/badge/Windows-10%20%7C%2011-0078D6) ![.NET 8](https://img.shields.io/badge/.NET-8-512BD4)
 
-> The app's menus and messages are in Spanish. This guide gives each menu name with its translation.
-
 ## What it does
 
 - Shows an icon next to the clock with the **battery percentage**:
@@ -16,16 +14,22 @@ Small Windows system tray app that shows the **battery level of your Xbox contro
   - red at 15 % or below
   - grey with "–" when the controller is off
 - **Detects which controller it is** (Xbox One, One S, Elite, Series X|S...) and whether it uses Bluetooth or the adapter, and reads the battery accordingly.
-- With the Xbox Wireless Adapter, lets you **dim, brighten or turn off the Xbox button light** (right-click → *Luz del mando*, "Controller light"). Your choice is remembered and applied each time the controller connects.
-- Warns you only once when the battery drops to **15 %**.
+- With the Xbox Wireless Adapter, lets you **dim, brighten or turn off the Xbox button light** (right-click → *Controller light*). Your choice is remembered and applied each time the controller connects.
+- With several controllers, the menu lists them all and the icon shows the lowest one.
+- Estimates the **time left** once it has seen the battery drop for a while.
+- Warns you once when the battery is low: at 15 % by default, adjustable or off.
+- With the adapter, the **Xbox button blinks non-stop at 10 %**, so you notice it in full-screen games. Can be turned off.
+- **Night mode**: dims or turns off the light between the hours you choose.
+- Tells you when there is a **new version**. It never downloads or installs anything by itself.
+- In **English and Spanish**, following the Windows language or your choice.
 - **Starts with Windows** and uses very few resources.
-- Hover to see the level as text. Left-click to read the battery again. Right-click for *Actualizar ahora* (Refresh now), *Luz del mando* (Controller light), *Iniciar con Windows* (Start with Windows) and *Salir* (Exit).
+- Hover to see the level as text. Left-click to read the battery again. Right-click for the menu.
 
 ## Installation
 
 1. Download `XboxBatteryTray.exe` from [Releases](../../releases/latest).
 2. Double-click it. The program is not signed, so Windows may show *"Windows protected your PC"*: click **More info** → **Run anyway**.
-3. Answer **Sí** (Yes) when asked to install.
+3. Answer **Yes** when asked to install.
 
 It installs for your user only, without administrator rights, in `%LOCALAPPDATA%\Programs\XboxBatteryTray`. If you answer **No**, it runs this once without installing anything.
 
@@ -47,7 +51,9 @@ It installs for your user only, without administrator rights, in `%LOCALAPPDATA%
 - **Xbox Wireless Adapter:** reads the battery report from `Windows.Gaming.Input`. The level is approximate: it changes in steps.
 - **Light:** sends the LED command of the Xbox controller protocol (GIP) through `\\.\XboxGIP`. Windows does not document this route, so a future update could break it; the battery reading does not depend on it. Message format checked against [xbledctl](https://github.com/Leclowndu93150/xbledctl).
 
-If one controller is connected each way, the Bluetooth one is shown.
+- **New versions:** once a day it asks GitHub for the latest release. No personal data is sent. Turn it off with *Notify about new versions*.
+
+Not possible: turning the controller off from the app. Windows rejects that command.
 
 ## Build from source
 
@@ -69,11 +75,17 @@ Pequeña app para la bandeja del sistema de Windows que muestra la **batería de
   - rojo en el 15 % o menos
   - gris con "–" si el mando está apagado
 - Cuando enciendes el mando, **detecta la conexión** y el icono pasa a mostrar la batería, sin notificaciones.
-- Solo avisa una vez si la batería baja del **15 %**.
+- Con varios mandos, el menú los muestra todos y el icono enseña el que tiene menos batería.
+- Calcula el **tiempo restante** cuando ya ha visto bajar la batería durante un tiempo.
+- Avisa una vez cuando queda poca batería: al 15 % por defecto, se puede cambiar o quitar.
+- Con el adaptador, el **botón Xbox parpadea sin parar al 10 %**, para que lo veas jugando a pantalla completa. Se puede desactivar.
+- **Modo noche**: baja o apaga la luz entre las horas que elijas.
+- Avisa cuando hay una **versión nueva**. Nunca descarga ni instala nada por su cuenta.
+- En **castellano e inglés**, según el idioma de Windows o el que elijas.
 - **Detecta qué mando es** (Xbox One, One S, Elite, Series X|S...) y si va por Bluetooth o por el adaptador, y lee la batería de la forma que toca.
 - Con el adaptador inalámbrico Xbox, permite **bajar, subir o apagar la luz del botón Xbox** (clic derecho → *Luz del mando*). Recuerda lo elegido y lo aplica cada vez que se conecta el mando.
 - **Se inicia sola con Windows** y apenas consume recursos.
-- Pasa el ratón por encima para ver el nivel en texto. Clic izquierdo: vuelve a leer la batería. Clic derecho: *Actualizar ahora*, *Luz del mando*, *Iniciar con Windows* y *Salir*.
+- Pasa el ratón por encima para ver el nivel en texto. Clic izquierdo: vuelve a leer la batería. Clic derecho: menú.
 
 ## Instalación
 
@@ -116,7 +128,9 @@ Descarga la versión nueva y ábrela: te preguntará si quieres reemplazar la in
 
 El brillo de la luz se cambia con la orden de LED del protocolo de los mandos Xbox (GIP), a través de `\\.\XboxGIP`. Windows no documenta esa vía, así que una actualización futura podría dejarla sin efecto; la batería no depende de ella.
 
-Si hay un mando conectado por cada vía, se muestra el de Bluetooth.
+**Versiones nuevas.** Una vez al día pregunta a GitHub cuál es la última release. No envía datos personales. Se quita con *Avisar de versiones nuevas*.
+
+No es posible apagar el mando desde la app: Windows rechaza esa orden.
 
 Limitación: por Bluetooth el mando no informa de si se está cargando, solo del porcentaje.
 

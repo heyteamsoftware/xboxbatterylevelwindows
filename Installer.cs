@@ -6,6 +6,7 @@
 
 using System.Diagnostics;
 using Microsoft.Win32;
+using static Lang;
 
 static class Installer
 {
@@ -33,13 +34,20 @@ static class Installer
     {
         bool update = File.Exists(InstalledExe);
         var r = MessageBox.Show(
-            (update ? "Ya hay una versión instalada. ¿Quieres reemplazarla por esta?\n\n"
-                    : "¿Quieres instalar " + DisplayName + " en este PC?\n\n") +
-            "• Se copiará a tu carpeta de programas.\n" +
-            "• Aparecerá en el menú Inicio.\n" +
-            "• Se iniciará sola con Windows.\n" +
-            "• Podrás desinstalarla desde Configuración > Aplicaciones.\n\n" +
-            "Sí = instalar     No = solo abrirla esta vez",
+            (update ? T("Ya hay una versión instalada. ¿Quieres reemplazarla por esta?\n\n",
+                        "A version is already installed. Do you want to replace it with this one?\n\n")
+                    : T("¿Quieres instalar " + DisplayName + " en este PC?\n\n",
+                        "Do you want to install " + DisplayName + " on this PC?\n\n")) +
+            T("• Se copiará a tu carpeta de programas.\n" +
+              "• Aparecerá en el menú Inicio.\n" +
+              "• Se iniciará sola con Windows.\n" +
+              "• Podrás desinstalarla desde Configuración > Aplicaciones.\n\n" +
+              "Sí = instalar     No = solo abrirla esta vez",
+              "• It will be copied to your programs folder.\n" +
+              "• It will appear in the Start menu.\n" +
+              "• It will start with Windows.\n" +
+              "• You can uninstall it from Settings > Apps.\n\n" +
+              "Yes = install     No = just open it this once"),
             DisplayName, MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question);
 
         if (r == DialogResult.Cancel) return true;
@@ -49,14 +57,17 @@ static class Installer
         {
             Install();
             MessageBox.Show(
-                DisplayName + " se ha instalado y ya está funcionando.\n\n" +
-                "Su icono está junto al reloj. Si no lo ves, pulsa la flechita ^ de la barra de tareas.\n\n" +
-                "Ya puedes borrar el archivo que has usado para instalarla.",
+                T(DisplayName + " se ha instalado y ya está funcionando.\n\n" +
+                  "Su icono está junto al reloj. Si no lo ves, pulsa la flechita ^ de la barra de tareas.\n\n" +
+                  "Ya puedes borrar el archivo que has usado para instalarla.",
+                  DisplayName + " is installed and running.\n\n" +
+                  "Its icon is next to the clock. If you can't see it, click the ^ arrow on the taskbar.\n\n" +
+                  "You can now delete the file you used to install it."),
                 DisplayName, MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
         catch (Exception ex)
         {
-            MessageBox.Show("No se pudo instalar:\n\n" + ex.Message, DisplayName,
+            MessageBox.Show(T("No se pudo instalar:\n\n", "Could not install:\n\n") + ex.Message, DisplayName,
                 MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
         return true;
@@ -94,7 +105,7 @@ static class Installer
 
     public static void Uninstall()
     {
-        var r = MessageBox.Show("¿Quieres desinstalar " + DisplayName + "?", DisplayName,
+        var r = MessageBox.Show(T("¿Quieres desinstalar ", "Do you want to uninstall ") + DisplayName + "?", DisplayName,
             MessageBoxButtons.YesNo, MessageBoxIcon.Question);
         if (r != DialogResult.Yes) return;
 
@@ -121,12 +132,12 @@ static class Installer
                 });
             }
 
-            MessageBox.Show(DisplayName + " se ha desinstalado.", DisplayName,
+            MessageBox.Show(DisplayName + T(" se ha desinstalado.", " has been uninstalled."), DisplayName,
                 MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
         catch (Exception ex)
         {
-            MessageBox.Show("No se pudo desinstalar del todo:\n\n" + ex.Message, DisplayName,
+            MessageBox.Show(T("No se pudo desinstalar del todo:\n\n", "Could not uninstall completely:\n\n") + ex.Message, DisplayName,
                 MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
     }
@@ -158,7 +169,7 @@ static class Installer
             lnk.TargetPath = InstalledExe;
             lnk.WorkingDirectory = InstallDir;
             lnk.IconLocation = InstalledExe + ",0";
-            lnk.Description = "Muestra la batería del mando Xbox en la bandeja";
+            lnk.Description = T("Muestra la batería del mando Xbox en la bandeja", "Shows the Xbox controller battery in the tray");
             lnk.Save();
         }
         catch { /* sin acceso directo no pasa nada */ }
