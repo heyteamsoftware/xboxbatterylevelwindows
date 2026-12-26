@@ -1,11 +1,12 @@
 // XboxBatteryTray
-// Icono en la bandeja de Windows con la batería del mando Xbox (Bluetooth LE).
+// Icono en la bandeja de Windows con la batería del mando Xbox (Bluetooth LE o adaptador inalámbrico oficial).
 // - Se inicia solo con Windows (se puede desactivar desde el menú del icono).
 // - Gris con "–" cuando el mando está apagado; al encenderlo muestra el nivel (sin notificaciones).
 // - Avisa cuando la batería baja del 15 %.
 //
-// Lee la característica estándar Battery Level (0x2A19) del servicio Battery (0x180F).
-// Solo lectura: no escribe nada en el mando salvo activar las notificaciones de batería.
+// Bluetooth: lee la característica estándar Battery Level (0x2A19) del servicio Battery (0x180F).
+// Adaptador inalámbrico Xbox: lee el informe de batería de Windows.Gaming.Input (XInput no lo da).
+// En el mando solo escribe para activar las notificaciones de batería y, si se elige en el menú, el brillo de la luz (GipLed.cs).
 //
 // Modo prueba (sin icono): XboxBatteryTray.exe --test <archivo.txt>
 
@@ -17,6 +18,7 @@ using Microsoft.Win32;
 using Windows.Devices.Bluetooth;
 using Windows.Devices.Bluetooth.GenericAttributeProfile;
 using Windows.Devices.Enumeration;
+using Windows.Gaming.Input;
 using Windows.Storage.Streams;
 
 static class Program
@@ -50,19 +52,23 @@ static class Program
     static async Task<int> TestAsync(string path)
     {
         var mon = new XboxBattery();
+        await Task.Delay(2000); // Windows tarda un momento en listar los mandos del adaptador
         var (status, level) = await mon.CheckAsync();
-        File.WriteAllText(path, $"{DateTime.Now:HH:mm:ss} estado={status} nivel={(level?.ToString() ?? "-")} nombre={mon.DeviceName ?? "-"}");
+        File.WriteAllText(path, $"{DateTime.Now:HH:mm:ss} estado={status} nivel={(level?.ToString() ?? "-")} modelo={mon.Model} conexion={mon.Link}");
         return 0;
     }
 }
 
 enum PadStatus { NotPaired, Off, On }
 
-/// Lógica Bluetooth: busca el mando, sigue su conexión y lee la batería.
+/// Busca el mando (Bluetooth o adaptador inalámbrico), sigue su conexión y lee la batería.
 sealed class XboxBattery
 {
     public event Action<PadStatus, int?>? Changed;
-    public string? DeviceName { get; private set; }
+    /// Windows ha detectado un mando (también los que ya estaban al arrancar)
+    public event Action? PadConnected;
+    public string Model { get; private set; } = "Xbox";
+    public PadLink Link { get; private set; }
 
     readonly SemaphoreSlim _gate = new(1, 1);
     BluetoothLEDevice? _dev;
@@ -70,9 +76,90 @@ sealed class XboxBattery
     GattCharacteristic? _ch;
     int? _level;
 
+    public XboxBattery()
+    {
+        try
+        {
+            // Al suscribirse, Windows empieza a listar los mandos y avisa de los que ya estaban conectados
+            RawGameController.RawGameControllerAdded += (_, _) => { CheckSoon(); PadConnected?.Invoke(); };
+            RawGameController.RawGameControllerRemoved += (_, _) => CheckSoon();
+        }
+        catch { /* sin Windows.Gaming.Input: queda solo Bluetooth */ }
+    }
+
+    // Da un momento al mando para terminar de conectarse antes de leer
+    void CheckSoon() => _ = Task.Delay(2000).ContinueWith(_ => CheckAsync());
+
     public async Task<(PadStatus, int?)> CheckAsync()
     {
         await _gate.WaitAsync();
+        try
+        {
+            var (status, level) = await ReadBluetoothAsync();
+
+            if (status == PadStatus.On)
+                (Model, Link) = (BluetoothModel(), PadLink.Bluetooth);
+
+            // Sin dato por Bluetooth LE: prueba con los mandos que ve Windows (adaptador inalámbrico)
+            if (level == null && await ReadWindowsPadAsync() is { } pad)
+            {
+                (status, level) = (PadStatus.On, pad.Level);
+                (Model, Link) = PadModel.Identify(pad.Pid);
+            }
+            if (status != PadStatus.On) Link = PadLink.None;
+
+            return Report(status, level);
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    static List<RawGameController> WirelessPads() => RawGameController.RawGameControllers
+        .Where(c => c.HardwareVendorId == PadModel.MicrosoftVendorId && c.IsWireless).ToList();
+
+    /// Modelo del mando conectado por Bluetooth, si Windows ya lo ha listado.
+    static string BluetoothModel()
+    {
+        try
+        {
+            return WirelessPads().Select(c => PadModel.Identify(c.HardwareProductId))
+                .FirstOrDefault(m => m.Link == PadLink.Bluetooth).Name ?? "Xbox";
+        }
+        catch { return "Xbox"; }
+    }
+
+    /// Mando inalámbrico listado por Windows y su batería; null si no hay ninguno.
+    static async Task<(int Pid, int? Level)?> ReadWindowsPadAsync()
+    {
+        try
+        {
+            for (int attempt = 0; ; attempt++)
+            {
+                var pads = WirelessPads();
+                if (pads.Count == 0) return null;
+
+                foreach (var c in pads)
+                {
+                    var r = c.TryGetBatteryReport();
+                    if (r?.RemainingCapacityInMilliwattHours is int rem && r.FullChargeCapacityInMilliwattHours is int full && full > 0)
+                        return (c.HardwareProductId, Math.Clamp((int)Math.Round(rem * 100.0 / full), 0, 100));
+                }
+
+                // Recién encendido, el mando puede tardar unos segundos en informar de la batería
+                if (attempt == 4) return (pads[0].HardwareProductId, null);
+                await Task.Delay(1000);
+            }
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    async Task<(PadStatus Status, int? Level)> ReadBluetoothAsync()
+    {
         try
         {
             if (_dev == null)
@@ -80,32 +167,31 @@ sealed class XboxBattery
                 var found = await WithTimeout(DeviceInformation.FindAllAsync(
                     BluetoothLEDevice.GetDeviceSelectorFromPairingState(true)), 10000);
                 var info = found?.FirstOrDefault(d => d.Name.Contains("Xbox", StringComparison.OrdinalIgnoreCase));
-                if (info == null) return Report(PadStatus.NotPaired, null);
+                if (info == null) return (PadStatus.NotPaired, null);
 
                 _dev = await WithTimeout(BluetoothLEDevice.FromIdAsync(info.Id), 10000);
-                if (_dev == null) return Report(PadStatus.Off, null);
-                DeviceName = info.Name;
+                if (_dev == null) return (PadStatus.Off, null);
                 _dev.ConnectionStatusChanged += OnConnectionChanged;
             }
 
             if (_dev.ConnectionStatus != BluetoothConnectionStatus.Connected)
             {
                 DropBattery();
-                return Report(PadStatus.Off, null);
+                return (PadStatus.Off, null);
             }
 
             if (_ch == null)
             {
                 var sr = await WithTimeout(_dev.GetGattServicesForUuidAsync(GattServiceUuids.Battery, BluetoothCacheMode.Uncached), 10000);
                 if (sr == null || sr.Status != GattCommunicationStatus.Success || sr.Services.Count == 0)
-                    return Report(PadStatus.On, _level);
+                    return (PadStatus.On, _level);
                 _svc = sr.Services[0];
 
                 var cr = await WithTimeout(_svc.GetCharacteristicsForUuidAsync(GattCharacteristicUuids.BatteryLevel, BluetoothCacheMode.Uncached), 10000);
                 if (cr == null || cr.Status != GattCommunicationStatus.Success || cr.Characteristics.Count == 0)
                 {
                     DropBattery();
-                    return Report(PadStatus.On, _level);
+                    return (PadStatus.On, _level);
                 }
                 _ch = cr.Characteristics[0];
                 _ch.ValueChanged += OnBatteryNotify;
@@ -123,16 +209,12 @@ sealed class XboxBattery
             else
                 DropBattery(); // se volverá a pedir en la próxima comprobación
 
-            return Report(PadStatus.On, _level);
+            return (PadStatus.On, _level);
         }
         catch
         {
             DropBattery();
-            return Report(PadStatus.Off, null);
-        }
-        finally
-        {
-            _gate.Release();
+            return (PadStatus.Off, null);
         }
     }
 
@@ -140,17 +222,12 @@ sealed class XboxBattery
     {
         if (sender.ConnectionStatus == BluetoothConnectionStatus.Connected)
         {
-            // Da un momento al mando para terminar de conectarse antes de leer
-            _ = Task.Delay(2000).ContinueWith(_ => CheckAsync());
+            CheckSoon();
         }
         else
         {
-            _ = Task.Run(async () =>
-            {
-                await _gate.WaitAsync();
-                try { DropBattery(); } finally { _gate.Release(); }
-                Report(PadStatus.Off, null);
-            });
+            // Puede quedar otro mando conectado por el adaptador, así que se vuelve a comprobar todo
+            _ = Task.Run(CheckAsync);
         }
     }
 
@@ -204,7 +281,7 @@ sealed class TrayContext : ApplicationContext
 
     readonly SynchronizationContext _ui;
     readonly NotifyIcon _tray;
-    readonly ToolStripMenuItem _header, _autostart;
+    readonly ToolStripMenuItem _header, _autostart, _led;
     readonly System.Windows.Forms.Timer _timer;
     readonly XboxBattery _mon = new();
 
@@ -225,6 +302,8 @@ sealed class TrayContext : ApplicationContext
         menu.Items.Add(_header);
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("Actualizar ahora", null, (_, _) => _ = _mon.CheckAsync());
+        _led = BuildLedMenu();
+        menu.Items.Add(_led);
         menu.Items.Add(_autostart);
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("Salir", null, (_, _) => ExitThread());
@@ -240,6 +319,8 @@ sealed class TrayContext : ApplicationContext
         InitAutostart();
 
         _mon.Changed += (s, l) => _ui.Post(_ => Apply(s, l), null);
+        _mon.PadConnected += () => _ui.Post(_ => ApplySavedLed(), null);
+        ApplySavedLed();
 
         // Comprobación periódica de respaldo (por si se pierde algún aviso de Windows)
         _timer = new System.Windows.Forms.Timer { Interval = 60_000 };
@@ -269,6 +350,10 @@ sealed class TrayContext : ApplicationContext
             }
         }
 
+        // La luz solo se puede cambiar con el mando conectado por el adaptador
+        _led.Enabled = s == PadStatus.On && _mon.Link == PadLink.Adapter;
+        _led.Text = _led.Enabled ? "Luz del mando" : "Luz del mando (solo con adaptador)";
+
         string text = StatusText();
         _header.Text = text;
         _tray.Text = text.Length > 63 ? text[..63] : text;
@@ -277,11 +362,18 @@ sealed class TrayContext : ApplicationContext
 
     string StatusText() => _status switch
     {
-        PadStatus.On when _level is int lv => $"Mando Xbox: {lv} %",
-        PadStatus.On => "Mando Xbox conectado (leyendo batería...)",
+        PadStatus.On when _level is int lv => $"{PadText()}: {lv} %" + (_mon.Link == PadLink.Adapter ? " aprox." : ""),
+        PadStatus.On => $"{PadText()}: leyendo batería...",
         PadStatus.Off => "Mando Xbox apagado",
-        PadStatus.NotPaired => "No hay ningún mando Xbox emparejado",
+        PadStatus.NotPaired => "No hay ningún mando Xbox conectado",
         _ => "Buscando mando...",
+    };
+
+    string PadText() => $"Mando {_mon.Model}" + _mon.Link switch
+    {
+        PadLink.Adapter => " (adaptador)",
+        PadLink.Bluetooth => " (Bluetooth)",
+        _ => "",
     };
 
     // ---------- Icono dibujado con el porcentaje ----------
@@ -343,6 +435,47 @@ sealed class TrayContext : ApplicationContext
     }
 
     [DllImport("user32.dll")] static extern bool DestroyIcon(IntPtr h);
+
+    // ---------- Luz del mando (solo con el adaptador inalámbrico) ----------
+
+    const string LedValue = "LedLevel";
+
+    ToolStripMenuItem BuildLedMenu()
+    {
+        var root = new ToolStripMenuItem("Luz del mando (solo con adaptador)") { Enabled = false };
+        int? saved = SavedLed();
+        foreach (var (name, level) in new[] { ("Apagada", 0), ("Muy baja", 2), ("Baja", 8), ("Normal", 20), ("Máxima", GipLed.MaxLevel) })
+        {
+            var item = new ToolStripMenuItem(name) { Checked = saved == level };
+            item.Click += (_, _) =>
+            {
+                foreach (ToolStripMenuItem other in root.DropDownItems) other.Checked = other == item;
+                try
+                {
+                    using var k = Registry.CurrentUser.CreateSubKey(AppKey);
+                    k.SetValue(LedValue, level, RegistryValueKind.DWord);
+                }
+                catch { /* sin permisos: vale solo para ahora */ }
+                Task.Run(() => GipLed.SetAll(level));
+            };
+            root.DropDownItems.Add(item);
+        }
+        return root;
+    }
+
+    static int? SavedLed()
+    {
+        using var k = Registry.CurrentUser.OpenSubKey(AppKey);
+        return k?.GetValue(LedValue) as int?;
+    }
+
+    /// El mando olvida el brillo al apagarse: se repite al conectar. Si nunca se ha elegido, no se toca.
+    static async void ApplySavedLed()
+    {
+        if (SavedLed() == null) return;
+        await Task.Delay(2000);
+        if (SavedLed() is int level) await Task.Run(() => GipLed.SetAll(level));
+    }
 
     // ---------- Inicio con Windows ----------
 
